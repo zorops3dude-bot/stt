@@ -1,0 +1,1 @@
+Trigger cloud build after replacing Android SDK setup with direct sdkmanager installation.
