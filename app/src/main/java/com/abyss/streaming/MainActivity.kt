@@ -7,6 +7,10 @@ import android.os.Bundle
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.compose.runtime.DisposableEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -117,6 +121,7 @@ private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(
         val path = (parsed.path ?: "").lowercase()
         val words = (title + " " + path).lowercase()
         val kind = when {
+            isPlayableMediaUrl(href) -> "Direct Video"
             listOf("episode", "season", "series", "tv-show", "tvshow").any { it in words } -> "Series"
             listOf("movie", "film", "watch", "anime", "video").any { it in words } -> "Movie / Anime"
             else -> "Website"
@@ -134,6 +139,8 @@ fun AbyssApp() {
     var selectedTab by remember { mutableStateOf("Home") }
     var showAdd by remember { mutableStateOf(false) }
     var browserUrl by remember { mutableStateOf<String?>(null) }
+    var playerUrl by remember { mutableStateOf<String?>(null) }
+    val openCatalogueItem: (String) -> Unit = { target -> if (isPlayableMediaUrl(target)) playerUrl = target else browserUrl = target }
     var sources by remember { mutableStateOf(savedSources(context)) }
     var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     var search by remember { mutableStateOf("") }
@@ -145,6 +152,7 @@ fun AbyssApp() {
     MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
             when {
+                playerUrl != null -> NativePlayerScreen(playerUrl!!, onBack = { playerUrl = null })
                 browserUrl != null -> BrowserScreen(browserUrl!!, onBack = { browserUrl = null })
                 showAdd -> AddSourceScreen(sources, onBack = { showAdd = false }, onAdd = { raw ->
                     val candidate = normalizeUrl(raw)
@@ -181,7 +189,7 @@ fun AbyssApp() {
                         }, onOpen = { browserUrl = it }, onRemove = { source ->
                             sources = sources.filterNot { it.url == source.url }; storeSources(context, sources)
                         })
-                        "Movies" -> CatalogueScreen("Movies & Anime", catalogue.filter { it.kind != "Series" }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
+                        "Movies" -> CatalogueScreen("Movies & Anime", catalogue.filter { it.kind != "Series" }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, openCatalogueItem, Modifier.padding(padding))
                         "Series" -> CatalogueScreen("Series", catalogue.filter { it.kind == "Series" }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
                         else -> CatalogueScreen("My List", catalogue.filter { it.url in favourites }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
                     }
@@ -189,6 +197,11 @@ fun AbyssApp() {
             }
         }
     }
+}
+
+private fun isPlayableMediaUrl(raw: String): Boolean {
+    val path = Uri.parse(raw).path.orEmpty().lowercase()
+    return listOf(".mp4", ".m3u8", ".mpd", ".m4v", ".webm").any { path.endsWith(it) }
 }
 
 private fun normalizeUrl(raw: String): String {
@@ -272,6 +285,30 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
                 }
             }
         }
+    }
+}
+
+
+@Composable
+fun NativePlayerScreen(url: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val player = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Row(Modifier.fillMaxWidth().background(AbyssBg).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
+            Text("ABYSS PLAYER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
+            PlayerView(ctx).apply { this.player = player; useController = true; keepScreenOn = true }
+        }, update = { view -> view.player = player })
+        Text("Playing a compatible direct media stream", Modifier.fillMaxWidth().background(AbyssBg).padding(12.dp), color = AbyssMuted, fontSize = 10.sp)
     }
 }
 
