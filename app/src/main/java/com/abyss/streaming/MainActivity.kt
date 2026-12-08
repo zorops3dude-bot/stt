@@ -170,8 +170,9 @@ fun AbyssApp() {
                                 status = "Scanning ${Uri.parse(source.url).host}…"
                                 try {
                                     val results = scanWebsite(source.url)
-                                    catalogue = (catalogue.filterNot { it.source == (Uri.parse(source.url).host ?: source.url) } + results).distinctBy { it.url }
-                                    storeCatalogue(context, catalogue)
+                                    val updatedCatalogue = (catalogue.filterNot { it.source == (Uri.parse(source.url).host ?: source.url) } + results).distinctBy { it.url }
+                                    catalogue = updatedCatalogue
+                                    storeCatalogue(context, updatedCatalogue)
                                     status = if (results.isEmpty()) "No readable links found. This site may load content with JavaScript; open it in Abyss instead." else "Found ${results.size} links from ${Uri.parse(source.url).host}."
                                 } catch (e: Exception) {
                                     status = "Couldn't scan this page: ${e.message?.take(100) ?: "site unavailable"}. Try opening it in Abyss."
