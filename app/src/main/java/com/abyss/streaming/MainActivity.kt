@@ -139,6 +139,7 @@ fun AbyssApp() {
     var selectedTab by remember { mutableStateOf("Home") }
     var showAdd by remember { mutableStateOf(false) }
     var browserUrl by remember { mutableStateOf<String?>(null) }
+    var selectedSource by remember { mutableStateOf<String?>(null) }
     var playerUrl by remember { mutableStateOf<String?>(null) }
     val openCatalogueItem: (String) -> Unit = { target -> if (isPlayableMediaUrl(target)) playerUrl = target else browserUrl = target }
     var sources by remember { mutableStateOf(savedSources(context)) }
@@ -154,6 +155,16 @@ fun AbyssApp() {
             when {
                 playerUrl != null -> NativePlayerScreen(playerUrl!!, onBack = { playerUrl = null })
                 browserUrl != null -> BrowserScreen(browserUrl!!, onBack = { browserUrl = null })
+                selectedSource != null -> SourceCatalogueScreen(
+                    sourceName = selectedSource!!,
+                    items = catalogue.filter { it.source.equals(selectedSource, true) },
+                    search = search,
+                    onSearch = { search = it },
+                    favourites = favourites,
+                    onFavourite = { url -> favourites = (if (url in favourites) favourites - url else favourites + url).also { storeFavourites(context, it) } },
+                    onOpen = openCatalogueItem,
+                    onBack = { selectedSource = null }
+                )
                 showAdd -> AddSourceScreen(sources, onBack = { showAdd = false }, onAdd = { raw ->
                     val candidate = normalizeUrl(raw)
                     sources = (sources + SourceSite(candidate)).distinctBy { it.url }
@@ -172,7 +183,7 @@ fun AbyssApp() {
                     }
                 ) { padding ->
                     when (selectedTab) {
-                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, onAdd = { showAdd = true }, onScan = { source ->
+                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
                             scope.launch {
                                 scanning = true
                                 status = "Scanning ${Uri.parse(source.url).host}…"
@@ -210,7 +221,7 @@ private fun normalizeUrl(raw: String): String {
 }
 
 @Composable
-fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, onAdd: () -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
+fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, onAdd: () -> Unit, onViewSource: (SourceSite) -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 22.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -236,6 +247,7 @@ fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, sc
                     Text(Uri.parse(source.url).host ?: source.url, color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text(source.url, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
                 }
+                TextButton(onClick = { onViewSource(source) }) { Text("VIEW LIST", color = AbyssCyan) }
                 TextButton(onClick = { onOpen(source.url) }) { Text("OPEN", color = AbyssMuted) }
                 TextButton(enabled = !scanning, onClick = { onScan(source) }) { Text(if (scanning) "…" else "SCAN", color = AbyssCyan) }
                 TextButton(onClick = { onRemove(source) }) { Text("×", color = Color(0xFFFF8A80)) }
@@ -250,6 +262,35 @@ fun SectionHeading(title: String, subtitle: String) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 25.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(subtitle, color = AbyssCyan, fontSize = 9.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+fun SourceCatalogueScreen(
+    sourceName: String,
+    items: List<CatalogueItem>,
+    search: String,
+    onSearch: (String) -> Unit,
+    favourites: Set<String>,
+    onFavourite: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(AbyssBg)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ SOURCES", color = AbyssCyan) }
+            Text(sourceName, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        CatalogueScreen(
+            title = "$sourceName library",
+            items = items,
+            search = search,
+            onSearch = onSearch,
+            favourites = favourites,
+            onFavourite = onFavourite,
+            onOpen = onOpen,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
