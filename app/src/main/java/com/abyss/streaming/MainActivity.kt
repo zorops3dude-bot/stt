@@ -292,6 +292,8 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
 @Composable
 fun NativePlayerScreen(url: String, onBack: () -> Unit) {
     val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    var fullscreen by remember { mutableStateOf(false) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
@@ -300,15 +302,42 @@ fun NativePlayerScreen(url: String, onBack: () -> Unit) {
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Row(Modifier.fillMaxWidth().background(AbyssBg).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
-            Text("ABYSS PLAYER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    DisposableEffect(fullscreen) {
+        val window = activity?.window
+        val controller = window?.let { androidx.core.view.WindowInsetsControllerCompat(it, it.decorView) }
+        if (fullscreen) {
+            controller?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            controller?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         }
-        AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
-            PlayerView(ctx).apply { this.player = player; useController = true; keepScreenOn = true }
-        }, update = { view -> view.player = player })
-        Text("Playing a compatible direct media stream", Modifier.fillMaxWidth().background(AbyssBg).padding(12.dp), color = AbyssMuted, fontSize = 10.sp)
+        onDispose {
+            if (fullscreen) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        if (!fullscreen) {
+            Row(Modifier.fillMaxWidth().background(AbyssBg).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
+                Text("ABYSS PLAYER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { fullscreen = true }) { Text("⛶ FULLSCREEN", color = AbyssCyan) }
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+                PlayerView(ctx).apply { this.player = player; useController = true; keepScreenOn = true }
+            }, update = { view -> view.player = player })
+            if (fullscreen) {
+                TextButton(onClick = { fullscreen = false }, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)) {
+                    Text("EXIT FULLSCREEN", color = Color.White)
+                }
+            }
+        }
+        if (!fullscreen) {
+            Text("Playing a compatible direct media stream", Modifier.fillMaxWidth().background(AbyssBg).padding(12.dp), color = AbyssMuted, fontSize = 10.sp)
+        }
     }
 }
 
