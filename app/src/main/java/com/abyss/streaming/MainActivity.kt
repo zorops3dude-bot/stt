@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import coil.compose.AsyncImage
+import org.json.JSONArray
+import org.json.JSONObject
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -68,6 +71,32 @@ private fun storeSources(context: Context, sources: List<SourceSite>) {
         .edit().putStringSet("sources", sources.map { it.url }.toSet()).apply()
 }
 
+private fun savedCatalogue(context: Context): List<CatalogueItem> {
+    val raw = context.getSharedPreferences("abyss", Context.MODE_PRIVATE).getString("catalogue", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { i ->
+            val o = array.getJSONObject(i)
+            CatalogueItem(o.getString("title"), o.getString("url"), o.optString("image").takeIf { it.isNotBlank() }, o.getString("kind"), o.getString("source"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun storeCatalogue(context: Context, items: List<CatalogueItem>) {
+    val array = JSONArray()
+    items.forEach { item ->
+        array.put(JSONObject().put("title", item.title).put("url", item.url).put("image", item.image ?: "").put("kind", item.kind).put("source", item.source))
+    }
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE).edit().putString("catalogue", array.toString()).apply()
+}
+
+private fun savedFavourites(context: Context): Set<String> =
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE).getStringSet("favourites", emptySet()).orEmpty().toSet()
+
+private fun storeFavourites(context: Context, favourites: Set<String>) {
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE).edit().putStringSet("favourites", favourites).apply()
+}
+
 private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(Dispatchers.IO) {
     val doc = Jsoup.connect(url).userAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
         .timeout(18000).followRedirects(true).get()
@@ -106,11 +135,11 @@ fun AbyssApp() {
     var showAdd by remember { mutableStateOf(false) }
     var browserUrl by remember { mutableStateOf<String?>(null) }
     var sources by remember { mutableStateOf(savedSources(context)) }
-    var catalogue by remember { mutableStateOf(emptyList<CatalogueItem>()) }
+    var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     var search by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Add a website, then scan it to discover its links.") }
-    var favourites by remember { mutableStateOf(emptySet<String>()) }
+    var favourites by remember { mutableStateOf(savedFavourites(context)) }
     val scope = rememberCoroutineScope()
 
     MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
@@ -142,6 +171,7 @@ fun AbyssApp() {
                                 try {
                                     val results = scanWebsite(source.url)
                                     catalogue = (catalogue.filterNot { it.source == (Uri.parse(source.url).host ?: source.url) } + results).distinctBy { it.url }
+                                    storeCatalogue(context, catalogue)
                                     status = if (results.isEmpty()) "No readable links found. This site may load content with JavaScript; open it in Abyss instead." else "Found ${results.size} links from ${Uri.parse(source.url).host}."
                                 } catch (e: Exception) {
                                     status = "Couldn't scan this page: ${e.message?.take(100) ?: "site unavailable"}. Try opening it in Abyss."
@@ -150,9 +180,9 @@ fun AbyssApp() {
                         }, onOpen = { browserUrl = it }, onRemove = { source ->
                             sources = sources.filterNot { it.url == source.url }; storeSources(context, sources)
                         })
-                        "Movies" -> CatalogueScreen("Movies & Anime", catalogue.filter { it.kind != "Series" }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
-                        "Series" -> CatalogueScreen("Series", catalogue.filter { it.kind == "Series" }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
-                        else -> CatalogueScreen("My List", catalogue.filter { it.url in favourites }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
+                        "Movies" -> CatalogueScreen("Movies & Anime", catalogue.filter { it.kind != "Series" }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
+                        "Series" -> CatalogueScreen("Series", catalogue.filter { it.kind == "Series" }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
+                        else -> CatalogueScreen("My List", catalogue.filter { it.url in favourites }, search, { search = it }, favourites, { favourites = (if (it in favourites) favourites - it else favourites + it).also { updated -> storeFavourites(context, updated) } }, { browserUrl = it }, Modifier.padding(padding))
                     }
                 }
             }
@@ -221,7 +251,21 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered, key = { it.url }) { item ->
                 Row(Modifier.fillMaxWidth().background(AbyssPanel, RoundedCornerShape(13.dp)).clickable { onOpen(item.url) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${item.kind} • ${item.source}", color = AbyssMuted, fontSize = 10.sp) }
+                    if (!item.image.isNullOrBlank()) {
+                        AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.size(width = 66.dp, height = 92.dp))
+                        Spacer(Modifier.width(12.dp))
+                    } else {
+                        Box(Modifier.size(width = 66.dp, height = 92.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Movie, null, tint = AbyssCyan, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        Spacer(Modifier.height(5.dp))
+                        Text(item.kind, color = AbyssCyan, fontSize = 10.sp)
+                        Text(item.source, color = AbyssMuted, fontSize = 9.sp, maxLines = 1)
+                    }
                     TextButton(onClick = { onFavourite(item.url) }) { Text(if (item.url in favourites) "SAVED" else "SAVE", color = AbyssCyan, fontSize = 10.sp) }
                     TextButton(onClick = { onOpen(item.url) }) { Text("WATCH", color = AbyssCyan, fontWeight = FontWeight.Bold, fontSize = 10.sp) }
                 }
