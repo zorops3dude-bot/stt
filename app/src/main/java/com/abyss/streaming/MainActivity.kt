@@ -238,7 +238,7 @@ fun BrowserScreen(url: String, onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
             Text(current, Modifier.weight(1f), color = AbyssMuted, maxLines = 1, fontSize = 10.sp)
         }
-        AndroidView(Modifier.fillMaxSize(), factory = { ctx ->
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx: Context ->
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -255,7 +255,7 @@ fun BrowserScreen(url: String, onBack: () -> Unit) {
                 webChromeClient = WebChromeClient()
                 loadUrl(url)
             }
-        }, update = { })
+        }, update = { webView: WebView -> })
     }
 }
 
