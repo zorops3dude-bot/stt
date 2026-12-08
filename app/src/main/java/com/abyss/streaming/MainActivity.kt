@@ -1,8 +1,13 @@
 package com.abyss.streaming
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -17,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
@@ -33,6 +37,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jsoup.Jsoup
 
 private val AbyssBg = Color(0xFF06111F)
 private val AbyssPanel = Color(0xFF0D2033)
@@ -47,63 +57,101 @@ class MainActivity : ComponentActivity() {
 }
 
 data class SourceSite(val url: String)
+data class CatalogueItem(val title: String, val url: String, val image: String?, val kind: String, val source: String)
+
+private fun savedSources(context: Context): List<SourceSite> =
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE)
+        .getStringSet("sources", emptySet()).orEmpty().sorted().map { SourceSite(it) }
+
+private fun storeSources(context: Context, sources: List<SourceSite>) {
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE)
+        .edit().putStringSet("sources", sources.map { it.url }.toSet()).apply()
+}
+
+private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(Dispatchers.IO) {
+    val doc = Jsoup.connect(url).userAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+        .timeout(18000).followRedirects(true).get()
+    val base = doc.location()
+    val host = Uri.parse(base).host
+    val found = LinkedHashMap<String, CatalogueItem>()
+    for (a in doc.select("a[href]")) {
+        val href = a.absUrl("href").ifBlank { continue }
+        val parsed = Uri.parse(href)
+        if (parsed.scheme !in listOf("http", "https") || parsed.host.isNullOrBlank()) continue
+        if (host != null && !parsed.host.equals(host, true)) continue
+        val img = a.selectFirst("img")
+        val title = (a.text().ifBlank { img?.attr("alt").orEmpty() }).trim()
+            .replace(Regex("\\s+"), " ")
+        if (title.length < 2 || title.length > 120) continue
+        if (title.lowercase() in setOf("home", "login", "register", "contact", "about", "next", "previous", "search")) continue
+        val path = (parsed.path ?: "").lowercase()
+        val words = (title + " " + path).lowercase()
+        val kind = when {
+            listOf("episode", "season", "series", "tv-show", "tvshow").any { it in words } -> "Series"
+            listOf("movie", "film", "watch", "anime", "video").any { it in words } -> "Movie / Anime"
+            else -> "Website"
+        }
+        val image = img?.absUrl("src")?.takeIf { it.startsWith("http") }
+        found.putIfAbsent(href, CatalogueItem(title, href, image, kind, host ?: base))
+        if (found.size >= 120) break
+    }
+    found.values.toList()
+}
 
 @Composable
 fun AbyssApp() {
+    val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Home") }
-    var showAddSource by remember { mutableStateOf(false) }
-    var sources by remember { mutableStateOf(listOf<SourceSite>()) }
+    var showAdd by remember { mutableStateOf(false) }
+    var browserUrl by remember { mutableStateOf<String?>(null) }
+    var sources by remember { mutableStateOf(savedSources(context)) }
+    var catalogue by remember { mutableStateOf(emptyList<CatalogueItem>()) }
+    var search by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Add a website, then scan it to discover its links.") }
+    var favourites by remember { mutableStateOf(emptySet<String>()) }
+    val scope = rememberCoroutineScope()
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = AbyssBg,
-            surface = AbyssPanel,
-            primary = AbyssCyan,
-            onBackground = Color.White,
-            onSurface = Color.White
-        )
-    ) {
+    MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
-            if (showAddSource) {
-                AddSourceScreen(
-                    sources = sources,
-                    onBack = { showAddSource = false },
-                    onAdd = { url -> sources = sources + SourceSite(url) }
-                )
-            } else {
-                Scaffold(
+            when {
+                browserUrl != null -> BrowserScreen(browserUrl!!, onBack = { browserUrl = null })
+                showAdd -> AddSourceScreen(sources, onBack = { showAdd = false }, onAdd = { raw ->
+                    val candidate = normalizeUrl(raw)
+                    sources = (sources + SourceSite(candidate)).distinctBy { it.url }
+                    storeSources(context, sources)
+                    showAdd = false
+                    status = "Website saved. Tap SCAN to discover its public links."
+                })
+                else -> Scaffold(
                     containerColor = AbyssBg,
                     bottomBar = {
-                        NavigationBar(containerColor = Color(0xFF081827), contentColor = AbyssMuted) {
-                            val tabs = listOf(
-                                Triple("Home", Icons.Default.Home, "Home"),
-                                Triple("Movies", Icons.Default.Movie, "Movies"),
-                                Triple("Series", Icons.Default.Tv, "Series"),
-                                Triple("My List", Icons.Default.BookmarkBorder, "My List")
-                            )
-                            tabs.forEach { (label, icon, route) ->
-                                NavigationBarItem(
-                                    selected = selectedTab == route,
-                                    onClick = { selectedTab = route },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label, fontSize = 10.sp) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = AbyssCyan,
-                                        selectedTextColor = AbyssCyan,
-                                        indicatorColor = Color(0xFF12364B),
-                                        unselectedIconColor = AbyssMuted,
-                                        unselectedTextColor = AbyssMuted
-                                    )
-                                )
+                        NavigationBar(containerColor = Color(0xFF081827)) {
+                            listOf(Triple("Home", Icons.Default.Home, "Home"), Triple("Movies", Icons.Default.Movie, "Movies"), Triple("Series", Icons.Default.Tv, "Series"), Triple("My List", Icons.Default.BookmarkBorder, "My List")).forEach { (label, icon, route) ->
+                                NavigationBarItem(selected = selectedTab == route, onClick = { selectedTab = route }, icon = { Icon(icon, null) }, label = { Text(label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = AbyssCyan, selectedTextColor = AbyssCyan, indicatorColor = Color(0xFF12364B), unselectedIconColor = AbyssMuted, unselectedTextColor = AbyssMuted))
                             }
                         }
                     }
                 ) { padding ->
                     when (selectedTab) {
-                        "Home" -> HomeScreen(Modifier.padding(padding), sources.size, onAddSource = { showAddSource = true })
-                        "Movies" -> SimpleLibraryScreen("Movies", "Your movie collection will appear here.", Modifier.padding(padding), onAdd = { showAddSource = true })
-                        "Series" -> SimpleLibraryScreen("Series", "Your series and episodes will appear here.", Modifier.padding(padding), onAdd = { showAddSource = true })
-                        else -> SimpleLibraryScreen("My List", "Save films and series here when the library is connected.", Modifier.padding(padding), onAdd = { showAddSource = true })
+                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, onAdd = { showAdd = true }, onScan = { source ->
+                            scope.launch {
+                                scanning = true
+                                status = "Scanning ${Uri.parse(source.url).host}…"
+                                try {
+                                    val results = scanWebsite(source.url)
+                                    catalogue = (catalogue.filterNot { it.source == (Uri.parse(source.url).host ?: source.url) } + results).distinctBy { it.url }
+                                    status = if (results.isEmpty()) "No readable links found. This site may load content with JavaScript; open it in Abyss instead." else "Found ${results.size} links from ${Uri.parse(source.url).host}."
+                                } catch (e: Exception) {
+                                    status = "Couldn't scan this page: ${e.message?.take(100) ?: "site unavailable"}. Try opening it in Abyss."
+                                } finally { scanning = false }
+                            }
+                        }, onOpen = { browserUrl = it }, onRemove = { source ->
+                            sources = sources.filterNot { it.url == source.url }; storeSources(context, sources)
+                        })
+                        "Movies" -> CatalogueScreen("Movies & Anime", catalogue.filter { it.kind != "Series" }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
+                        "Series" -> CatalogueScreen("Series", catalogue.filter { it.kind == "Series" }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
+                        else -> CatalogueScreen("My List", catalogue.filter { it.url in favourites }, search, { search = it }, favourites, { favourites = if (it in favourites) favourites - it else favourites + it }, { browserUrl = it }, Modifier.padding(padding))
                     }
                 }
             }
@@ -111,72 +159,44 @@ fun AbyssApp() {
     }
 }
 
+private fun normalizeUrl(raw: String): String {
+    val value = raw.trim()
+    return if (value.startsWith("https://", true) || value.startsWith("http://", true)) value else "https://$value"
+}
+
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier, sourceCount: Int, onAddSource: () -> Unit) {
+fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, onAdd: () -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 22.dp)) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("A B Y S S", color = AbyssCyan, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp)
-                    Text("YOUR DEEP-DIVE CINEMA", color = AbyssMuted, fontSize = 9.sp, letterSpacing = 2.sp)
-                }
-                IconButton(onClick = onAddSource) {
-                    Icon(Icons.Default.Add, contentDescription = "Add website", tint = AbyssCyan)
-                }
+            Row(Modifier.fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column { Text("A B Y S S", color = AbyssCyan, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp); Text("YOUR DEEP-DIVE CINEMA", color = AbyssMuted, fontSize = 9.sp, letterSpacing = 2.sp) }
+                IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Add website", tint = AbyssCyan) }
             }
         }
         item {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(218.dp)
-                    .background(Brush.linearGradient(listOf(Color(0xFF0C4965), Color(0xFF102B4B), Color(0xFF111B31))), RoundedCornerShape(25.dp))
-                    .padding(20.dp)
-            ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(218.dp).background(Brush.linearGradient(listOf(Color(0xFF0C4965), Color(0xFF102B4B), Color(0xFF111B31))), RoundedCornerShape(25.dp)).padding(20.dp)) {
                 Column(Modifier.align(Alignment.BottomStart)) {
                     Text("DISCOVER THE UNKNOWN", color = AbyssCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Spacer(Modifier.height(8.dp))
                     Text("Your next\nfavourite story.", color = Color.White, fontSize = 29.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    Text("Add a streaming source to begin building your library.", color = Color(0xFFD0E4F2), fontSize = 12.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onAddSource, colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F)), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.Add, null, Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("ADD WEBSITE", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
+                    Spacer(Modifier.height(8.dp)); Text("Add a website and scan its public catalogue.", color = Color(0xFFD0E4F2), fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp)); Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F))) { Icon(Icons.Default.Add, null); Text(" ADD WEBSITE", fontWeight = FontWeight.Bold) }
                 }
             }
         }
-        item { SectionHeading("Continue exploring", "READY WHEN YOU ARE") }
-        item {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PosterPlaceholder("FEATURED", "Deep\nBlue", Color(0xFF12506B))
-                PosterPlaceholder("NEW WORLDS", "Beyond\nthe Tide", Color(0xFF183D65))
-                PosterPlaceholder("YOUR LIBRARY", "Abyss\nOriginals", Color(0xFF174C54))
-            }
-        }
-        item { SectionHeading("Your sources", "$sourceCount ADDED") }
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).background(AbyssPanel, RoundedCornerShape(16.dp)).clickable(onClick = onAddSource).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Add, null, tint = AbyssCyan)
-                Spacer(Modifier.width(12.dp))
+        item { SectionHeading("Your sources", "${sources.size} ADDED") }
+        if (sources.isEmpty()) item { Text("No websites yet. Add an anime, movie or series website.", Modifier.padding(horizontal = 20.dp), color = AbyssMuted, fontSize = 12.sp) }
+        items(sources, key = { it.url }) { source ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).background(AbyssPanel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Connect a website", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text("Add a supported catalogue or streaming source", color = AbyssMuted, fontSize = 11.sp)
+                    Text(Uri.parse(source.url).host ?: source.url, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(source.url, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
                 }
-                Text("ADD", color = AbyssCyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                TextButton(onClick = { onOpen(source.url) }) { Text("OPEN", color = AbyssMuted) }
+                TextButton(enabled = !scanning, onClick = { onScan(source) }) { Text(if (scanning) "…" else "SCAN", color = AbyssCyan) }
+                TextButton(onClick = { onRemove(source) }) { Text("×", color = Color(0xFFFF8A80)) }
             }
         }
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Cast, null, tint = AbyssMuted, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Casting will be available for compatible video sources.", color = AbyssMuted, fontSize = 10.sp)
-            }
-        }
+        item { Text(status, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = AbyssMuted, fontSize = 11.sp) }
     }
 }
 
@@ -189,100 +209,79 @@ fun SectionHeading(title: String, subtitle: String) {
 }
 
 @Composable
-fun PosterPlaceholder(tag: String, title: String, color: Color) {
-    Column(Modifier.width(132.dp)) {
-        Box(Modifier.fillMaxWidth().height(166.dp).background(Brush.verticalGradient(listOf(color, AbyssPanel)), RoundedCornerShape(16.dp)).padding(12.dp)) {
-            Text(tag, color = AbyssCyan, fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
-            Text(title, Modifier.align(Alignment.BottomStart), color = Color.White, fontSize = 20.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-        }
-        Text("Waiting for catalogue", Modifier.padding(top = 7.dp), color = AbyssMuted, fontSize = 10.sp)
-    }
-}
-
-@Composable
-fun SimpleLibraryScreen(title: String, description: String, modifier: Modifier = Modifier, onAdd: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(22.dp)) {
-        Text("A B Y S S", color = AbyssCyan, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-        Spacer(Modifier.height(28.dp))
-        Text(title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(description, color = AbyssMuted, fontSize = 13.sp)
-        Spacer(Modifier.height(24.dp))
-        OutlinedButton(onClick = onAdd, colors = ButtonDefaults.outlinedButtonColors(contentColor = AbyssCyan)) {
-            Icon(Icons.Default.Add, null)
-            Spacer(Modifier.width(8.dp))
-            Text("ADD WEBSITE")
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AddSourceScreen(sources: List<SourceSite>, onBack: () -> Unit, onAdd: (String) -> Unit) {
-    val context = LocalContext.current
-    var url by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().background(AbyssBg).padding(20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹  BACK", color = AbyssCyan) }
-            Spacer(Modifier.weight(1f))
-            Text("ADD SOURCE", color = AbyssMuted, fontSize = 10.sp, letterSpacing = 2.sp)
-        }
-        Spacer(Modifier.height(25.dp))
-        Text("Connect a\nnew world.", color = Color.White, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        Text("Add a website that offers a permitted public catalogue or compatible video playback.", color = AbyssMuted, fontSize = 13.sp)
-        Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it; error = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Website address") },
-            placeholder = { Text("https://example.com") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AbyssCyan,
-                unfocusedBorderColor = Color(0xFF29465C),
-                focusedLabelColor = AbyssCyan,
-                cursorColor = AbyssCyan
-            )
-        )
-        if (error != null) Text(error!!, color = Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-        Spacer(Modifier.height(14.dp))
-        Button(
-            onClick = {
-                val candidate = url.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
-                val parsed = Uri.parse(candidate)
-                if (parsed.host.isNullOrBlank()) error = "Enter a valid website address."
-                else {
-                    onAdd(candidate)
-                    url = ""
-                    error = "Website saved. Catalogue importing will be added in a later build."
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F)),
-            shape = RoundedCornerShape(13.dp)
-        ) { Text("SAVE WEBSITE", fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.height(28.dp))
-        Text("SAVED SOURCES  •  ${sources.size}", color = AbyssCyan, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        if (sources.isEmpty()) Text("No websites added yet.", color = AbyssMuted, fontSize = 12.sp)
+fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, onSearch: (String) -> Unit, favourites: Set<String>, onFavourite: (String) -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Text("A B Y S S", Modifier.padding(top = 22.dp), color = AbyssCyan, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+        Text(title, Modifier.padding(top = 18.dp, bottom = 12.dp), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Search titles…") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
+        Spacer(Modifier.height(12.dp))
+        val filtered = items.filter { it.title.contains(search, true) }
+        if (filtered.isEmpty()) Text("No titles found yet. Add a website and tap SCAN on Home.", color = AbyssMuted, fontSize = 12.sp)
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(sources) { source ->
-                Row(Modifier.fillMaxWidth().background(AbyssPanel, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(Uri.parse(source.url).host ?: source.url, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text(source.url, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
-                    }
-                    TextButton(onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url)))
-                    }) { Text("OPEN", color = AbyssCyan, fontSize = 10.sp) }
+            items(filtered, key = { it.url }) { item ->
+                Row(Modifier.fillMaxWidth().background(AbyssPanel, RoundedCornerShape(13.dp)).clickable { onOpen(item.url) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${item.kind} • ${item.source}", color = AbyssMuted, fontSize = 10.sp) }
+                    TextButton(onClick = { onFavourite(item.url) }) { Text(if (item.url in favourites) "SAVED" else "SAVE", color = AbyssCyan, fontSize = 10.sp) }
+                    TextButton(onClick = { onOpen(item.url) }) { Text("WATCH", color = AbyssCyan, fontWeight = FontWeight.Bold, fontSize = 10.sp) }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun BrowserScreen(url: String, onBack: () -> Unit) {
+    var current by remember(url) { mutableStateOf(url) }
+    Column(Modifier.fillMaxSize().background(AbyssBg)) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
+            Text(current, Modifier.weight(1f), color = AbyssMuted, maxLines = 1, fontSize = 10.sp)
+        }
+        AndroidView(Modifier.fillMaxSize(), factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportMultipleWindows(false)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+                    override fun onPageFinished(view: WebView?, pageUrl: String?) { if (!pageUrl.isNullOrBlank()) current = pageUrl }
+                }
+                webChromeClient = WebChromeClient()
+                loadUrl(url)
+            }
+        }, update = { })
+    }
+}
+
+@Composable
+fun AddSourceScreen(sources: List<SourceSite>, onBack: () -> Unit, onAdd: (String) -> Unit) {
+    var url by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().background(AbyssBg).padding(20.dp)) {
+        TextButton(onClick = onBack) { Text("‹  BACK", color = AbyssCyan) }
+        Spacer(Modifier.height(25.dp))
+        Text("Connect a\nnew world.", color = Color.White, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Text("Paste an anime, movie, series or video website. Abyss will scan readable page links and can open the site inside the app.", color = AbyssMuted, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(value = url, onValueChange = { url = it; error = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Website address") }, placeholder = { Text("https://example.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        if (error != null) Text(error!!, color = Color(0xFFFF8A80), fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        Button(onClick = {
+            val candidate = normalizeUrl(url)
+            val parsed = Uri.parse(candidate)
+            if (parsed.host.isNullOrBlank() || parsed.scheme !in listOf("http", "https")) error = "Enter a valid http or https website address."
+            else { onAdd(candidate); url = "" }
+        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F))) { Text("ADD WEBSITE", fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.height(22.dp))
+        Text("SAVED SOURCES • ${sources.size}", color = AbyssCyan, fontSize = 10.sp, letterSpacing = 1.5.sp)
+        sources.forEach { Text(Uri.parse(it.url).host ?: it.url, Modifier.padding(vertical = 7.dp), color = Color.White, fontSize = 13.sp) }
         Spacer(Modifier.weight(1f))
-        Text("Note: saving a URL does not automatically import its films. Each site needs a permitted, accessible catalogue integration. DRM and access controls will not be bypassed.", color = AbyssMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Text("Some sites load their catalogue with scripts or block automated scanning. Open those sites in Abyss and use their own search. Protected streams and access controls are not bypassed.", color = AbyssMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
