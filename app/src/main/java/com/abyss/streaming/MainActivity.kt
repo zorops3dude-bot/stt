@@ -75,7 +75,8 @@ private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(
     val host = Uri.parse(base).host
     val found = LinkedHashMap<String, CatalogueItem>()
     for (a in doc.select("a[href]")) {
-        val href = a.absUrl("href").ifBlank { continue }
+        val href = a.absUrl("href")
+        if (href.isBlank()) continue
         val parsed = Uri.parse(href)
         if (parsed.scheme !in listOf("http", "https") || parsed.host.isNullOrBlank()) continue
         if (host != null && !parsed.host.equals(host, true)) continue
