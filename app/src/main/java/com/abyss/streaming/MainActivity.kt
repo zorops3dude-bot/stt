@@ -171,10 +171,10 @@ fun AbyssApp() {
     var continueItems by remember { mutableStateOf(savedContinue(context)) }
     var sources by remember { mutableStateOf(savedSources(context)) }
     var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
-    fun markContinue(title: String, url: String, positionMs: Long, durationMs: Long) {
+    fun markContinue(title: String, url: String, positionMs: Long, durationMs: Long, server: String? = null) {
         if (positionMs < 120_000L) return
         val match = catalogue.firstOrNull { it.url == url }
-        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, Uri.parse(url).host ?: url)
+        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, server?.ifBlank { null } ?: Uri.parse(url).host ?: url)
         continueItems = (listOf(entry) + continueItems.filterNot { it.url == url }).take(30)
         storeContinue(context, continueItems)
     }
@@ -194,7 +194,7 @@ fun AbyssApp() {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
             when {
                 playerUrl != null -> NativePlayerScreen(playerUrl!!, playerTitle, resumePositionMs, onProgress = { position, duration -> markContinue(playerTitle, playerUrl!!, position, duration) }, onBack = { playerUrl = null; resumePositionMs = 0L })
-                browserUrl != null -> BrowserScreen(browserUrl!!, browserTitle, resumePositionMs, onProgress = { page, position, duration -> markContinue(browserTitle, page, position, duration) }, onBack = { browserUrl = null; resumePositionMs = 0L })
+                browserUrl != null -> BrowserScreen(browserUrl!!, browserTitle, resumePositionMs, onProgress = { page, pageTitle, position, duration, server -> markContinue(pageTitle.ifBlank { browserTitle }, page, position, duration, server) }, onBack = { browserUrl = null; resumePositionMs = 0L })
                 selectedSource != null -> SourceCatalogueScreen(
                     sourceName = selectedSource!!,
                     items = catalogue.filter { it.source.equals(selectedSource, true) },
@@ -459,7 +459,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
 }
 
 @Composable
-fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress: (String, Long, Long) -> Unit, onBack: () -> Unit) {
+fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress: (String, String, Long, Long, String) -> Unit, onBack: () -> Unit) {
     var current by remember(url) { mutableStateOf(url) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     LaunchedEffect(url, resumePositionMs) {
@@ -468,14 +468,14 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
         while (true) {
             delay(5000L)
             val web = webViewRef ?: continue
-            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v)return null;return {playing:!v.paused&&!v.ended,position:v.currentTime*1000,duration:isFinite(v.duration)?v.duration*1000:0,url:location.href};})()") { result ->
+            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v)return null;return {playing:!v.paused&&!v.ended,position:v.currentTime*1000,duration:isFinite(v.duration)?v.duration*1000:0,url:location.href,title:document.title,server:location.host};})()") { result ->
                 try {
                     val data = org.json.JSONObject(result)
                     val playing = data.optBoolean("playing", false)
                     if (playing) playedMs += 5000L
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (playedMs >= 120_000L && playing && now - lastSave >= 5000L) {
-                        onProgress(data.optString("url", current), data.optDouble("position", 0.0).toLong(), data.optDouble("duration", 0.0).toLong())
+                        onProgress(data.optString("url", current), data.optString("title", title), data.optDouble("position", 0.0).toLong(), data.optDouble("duration", 0.0).toLong(), data.optString("server", Uri.parse(current).host.orEmpty()))
                         lastSave = now
                     }
                 } catch (_: Exception) { }
