@@ -386,19 +386,31 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
 
 
 @Composable
-fun NativePlayerScreen(url: String, title: String, onWatched: () -> Unit, onBack: () -> Unit) {
+fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onProgress: (Long, Long) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     var fullscreen by remember { mutableStateOf(false) }
-    LaunchedEffect(url) {
-        delay(5 * 60 * 1000L)
-        onWatched()
-    }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
             prepare()
+            if (resumePositionMs > 0L) seekTo(resumePositionMs)
             playWhenReady = true
+        }
+    }
+    LaunchedEffect(player) {
+        var playedMs = 0L
+        var lastTick = android.os.SystemClock.elapsedRealtime()
+        var lastSave = 0L
+        while (true) {
+            delay(1000L)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (player.isPlaying) playedMs += (now - lastTick).coerceAtLeast(0L)
+            lastTick = now
+            if (playedMs >= 120_000L && player.isPlaying && now - lastSave >= 5000L) {
+                onProgress(player.currentPosition.coerceAtLeast(0L), player.duration.takeIf { it > 0L } ?: 0L)
+                lastSave = now
+            }
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
