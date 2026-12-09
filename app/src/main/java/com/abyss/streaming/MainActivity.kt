@@ -454,11 +454,28 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
 }
 
 @Composable
-fun BrowserScreen(url: String, title: String, onWatched: () -> Unit, onBack: () -> Unit) {
+fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress: (String, Long, Long) -> Unit, onBack: () -> Unit) {
     var current by remember(url) { mutableStateOf(url) }
-    LaunchedEffect(url) {
-        delay(5 * 60 * 1000L)
-        onWatched()
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    LaunchedEffect(url, resumePositionMs) {
+        var playedMs = 0L
+        var lastSave = 0L
+        while (true) {
+            delay(5000L)
+            val web = webViewRef ?: continue
+            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v)return null;return {playing:!v.paused&&!v.ended,position:v.currentTime*1000,duration:isFinite(v.duration)?v.duration*1000:0,url:location.href};})()") { result ->
+                try {
+                    val data = org.json.JSONObject(result)
+                    val playing = data.optBoolean("playing", false)
+                    if (playing) playedMs += 5000L
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (playedMs >= 120_000L && playing && now - lastSave >= 5000L) {
+                        onProgress(data.optString("url", current), data.optDouble("position", 0.0).toLong(), data.optDouble("duration", 0.0).toLong())
+                        lastSave = now
+                    }
+                } catch (_: Exception) { }
+            }
+        }
     }
     var customViewActive by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? ComponentActivity
@@ -483,8 +500,17 @@ fun BrowserScreen(url: String, title: String, onWatched: () -> Unit, onBack: () 
                 settings.setSupportMultipleWindows(false)
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
-                    override fun onPageFinished(view: WebView?, pageUrl: String?) { if (!pageUrl.isNullOrBlank()) current = pageUrl }
+                    override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                        if (!pageUrl.isNullOrBlank()) {
+                            current = pageUrl
+                            if (resumePositionMs > 0L) {
+                                val seconds = resumePositionMs / 1000.0
+                                view?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){var seek=function(){v.currentTime=" + seconds + ";};v.addEventListener('loadedmetadata',seek,{once:true});if(v.readyState>0)seek();}})()", null)
+                            }
+                        }
+                    }
                 }
+                webViewRef = this
                 webChromeClient = object : WebChromeClient() {
                     private var fullscreenView: View? = null
                     private var fullscreenCallback: CustomViewCallback? = null
