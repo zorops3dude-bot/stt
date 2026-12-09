@@ -168,6 +168,8 @@ fun AbyssApp() {
     var playerTitle by remember { mutableStateOf("") }
     var browserTitle by remember { mutableStateOf("") }
     var continueItems by remember { mutableStateOf(savedContinue(context)) }
+    var sources by remember { mutableStateOf(savedSources(context)) }
+    var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     fun markContinue(title: String, url: String) {
         val match = catalogue.firstOrNull { it.url == url }
         val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series")
@@ -180,8 +182,6 @@ fun AbyssApp() {
         if (isPlayableMediaUrl(target)) { playerTitle = title; playerUrl = target }
         else { browserTitle = title; browserUrl = target }
     }
-    var sources by remember { mutableStateOf(savedSources(context)) }
-    var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     var search by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Add a website, then scan it to discover its links.") }
