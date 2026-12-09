@@ -5,6 +5,9 @@
         android:label="Abyss"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.abyss.streaming.AbyssCastOptionsProvider" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

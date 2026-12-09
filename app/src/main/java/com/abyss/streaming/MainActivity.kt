@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +55,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
+import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaLoadRequestData
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
+import androidx.mediarouter.app.MediaRouteButton
 
 private val AbyssBg = Color(0xFF06111F)
 private val AbyssPanel = Color(0xFF0D2033)
@@ -150,7 +160,13 @@ private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(
             listOf("movie", "film", "watch", "anime", "video").any { it in words } -> "Movie / Anime"
             else -> "Website"
         }
-        val image = img?.absUrl("src")?.takeIf { it.startsWith("http") }
+        // Support common lazy-loaded poster attributes used by catalogue websites.
+        val image = img?.let { poster ->
+            listOf("src", "data-src", "data-lazy-src", "data-original", "data-url")
+                .asSequence()
+                .map { poster.absUrl(it) }
+                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+        }
         found.putIfAbsent(href, CatalogueItem(title, href, image, kind, host ?: base))
         if (found.size >= 120) break
     }
@@ -300,7 +316,7 @@ fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, sc
             item { SectionHeading("Continue Watching", "AUTO-SAVED") }
             items(continueItems, key = { "continue-" + it.url }) { entry ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).background(AbyssPanel, RoundedCornerShape(12.dp)).clickable { onContinueOpen(entry) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.size(52.dp, 72.dp))
+                    if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.size(60.dp, 82.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                     else Box(Modifier.size(52.dp, 72.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Movie, null, tint = AbyssCyan) }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -384,7 +400,7 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
             items(filtered, key = { it.url }) { item ->
                 Row(Modifier.fillMaxWidth().background(AbyssPanel, RoundedCornerShape(13.dp)).clickable { onOpen(item.url) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (!item.image.isNullOrBlank()) {
-                        AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.size(width = 66.dp, height = 92.dp))
+                        AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.size(width = 76.dp, height = 108.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                         Spacer(Modifier.width(12.dp))
                     } else {
                         Box(Modifier.size(width = 66.dp, height = 92.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
@@ -418,6 +434,50 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
             prepare()
             if (resumePositionMs > 0L) seekTo(resumePositionMs)
             playWhenReady = true
+        }
+    }
+
+    val castContext = remember { CastContext.getSharedInstance(context) }
+    DisposableEffect(castContext, url, title, resumePositionMs) {
+        val listener = object : SessionManagerListener<CastSession> {
+            override fun onSessionStarted(session: CastSession, sessionId: String) {
+                val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
+                    putString(MediaMetadata.KEY_TITLE, title)
+                }
+                val cleanUrl = url.substringBefore("?")
+                val contentType = when {
+                    cleanUrl.endsWith(".m3u8", true) -> "application/x-mpegURL"
+                    cleanUrl.endsWith(".mpd", true) -> "application/dash+xml"
+                    cleanUrl.endsWith(".webm", true) -> "video/webm"
+                    else -> "video/mp4"
+                }
+                val media = MediaInfo.Builder(url)
+                    .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+                    .setContentType(contentType)
+                    .setMetadata(metadata)
+                    .build()
+                val request = MediaLoadRequestData.Builder()
+                    .setMediaInfo(media)
+                    .setAutoplay(true)
+                    .setCurrentTime(resumePositionMs)
+                    .build()
+                session.remoteMediaClient?.load(request)
+                player.pause()
+            }
+            override fun onSessionStarting(session: CastSession) {}
+            override fun onSessionStartFailed(session: CastSession, error: Int) {}
+            override fun onSessionEnding(session: CastSession) {}
+            override fun onSessionEnded(session: CastSession, error: Int) {}
+            override fun onSessionResuming(session: CastSession, sessionId: String) {}
+            override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                onSessionStarted(session, session.sessionId.orEmpty())
+            }
+            override fun onSessionResumeFailed(session: CastSession, error: Int) {}
+            override fun onSessionSuspended(session: CastSession, reason: Int) {}
+        }
+        castContext.sessionManager.addSessionManagerListener(listener, CastSession::class.java)
+        onDispose {
+            castContext.sessionManager.removeSessionManagerListener(listener, CastSession::class.java)
         }
     }
     LaunchedEffect(player) {
@@ -464,6 +524,14 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
                 TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
                 Text("ABYSS PLAYER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
+                AndroidView(
+                    modifier = Modifier.size(48.dp),
+                    factory = { ctx ->
+                        MediaRouteButton(ctx).apply {
+                            CastButtonFactory.setUpMediaRouteButton(ctx, this)
+                        }
+                    }
+                )
                 TextButton(onClick = { fullscreen = true }) { Text("⛶ FULLSCREEN", color = AbyssCyan) }
             }
         }
