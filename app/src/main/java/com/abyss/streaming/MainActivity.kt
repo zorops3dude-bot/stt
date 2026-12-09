@@ -51,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
 data class SourceSite(val url: String)
 data class CatalogueItem(val title: String, val url: String, val image: String?, val kind: String, val source: String)
+data class ContinueItem(val title: String, val url: String, val image: String?, val kind: String)
 
 private fun savedSources(context: Context): List<SourceSite> =
     context.getSharedPreferences("abyss", Context.MODE_PRIVATE)
@@ -95,6 +97,25 @@ private fun storeCatalogue(context: Context, items: List<CatalogueItem>) {
         array.put(JSONObject().put("title", item.title).put("url", item.url).put("image", item.image ?: "").put("kind", item.kind).put("source", item.source))
     }
     context.getSharedPreferences("abyss", Context.MODE_PRIVATE).edit().putString("catalogue", array.toString()).apply()
+}
+
+private fun savedContinue(context: Context): List<ContinueItem> {
+    val raw = context.getSharedPreferences("abyss", Context.MODE_PRIVATE).getString("continue_watching", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            ContinueItem(o.optString("title", "Untitled"), o.optString("url"), o.optString("image").takeIf { it.isNotBlank() }, o.optString("kind", "Movie / Series"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun storeContinue(context: Context, items: List<ContinueItem>) {
+    val array = JSONArray()
+    items.forEach { item ->
+        array.put(JSONObject().put("title", item.title).put("url", item.url).put("image", item.image ?: "").put("kind", item.kind))
+    }
+    context.getSharedPreferences("abyss", Context.MODE_PRIVATE).edit().putString("continue_watching", array.toString()).apply()
 }
 
 private fun savedFavourites(context: Context): Set<String> =
@@ -144,7 +165,21 @@ fun AbyssApp() {
     var browserUrl by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf<String?>(null) }
     var playerUrl by remember { mutableStateOf<String?>(null) }
-    val openCatalogueItem: (String) -> Unit = { target -> if (isPlayableMediaUrl(target)) playerUrl = target else browserUrl = target }
+    var playerTitle by remember { mutableStateOf("") }
+    var browserTitle by remember { mutableStateOf("") }
+    var continueItems by remember { mutableStateOf(savedContinue(context)) }
+    fun markContinue(title: String, url: String) {
+        val match = catalogue.firstOrNull { it.url == url }
+        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series")
+        continueItems = (listOf(entry) + continueItems.filterNot { it.url == url }).take(30)
+        storeContinue(context, continueItems)
+    }
+    val openCatalogueItem: (String) -> Unit = { target ->
+        val item = catalogue.firstOrNull { it.url == target }
+        val title = item?.title ?: Uri.parse(target).host ?: "Untitled"
+        if (isPlayableMediaUrl(target)) { playerTitle = title; playerUrl = target }
+        else { browserTitle = title; browserUrl = target }
+    }
     var sources by remember { mutableStateOf(savedSources(context)) }
     var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     var search by remember { mutableStateOf("") }
@@ -156,8 +191,8 @@ fun AbyssApp() {
     MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
             when {
-                playerUrl != null -> NativePlayerScreen(playerUrl!!, onBack = { playerUrl = null })
-                browserUrl != null -> BrowserScreen(browserUrl!!, onBack = { browserUrl = null })
+                playerUrl != null -> NativePlayerScreen(playerUrl!!, playerTitle, onWatched = { markContinue(playerTitle, playerUrl!!) }, onBack = { playerUrl = null })
+                browserUrl != null -> BrowserScreen(browserUrl!!, browserTitle, onWatched = { markContinue(browserTitle, browserUrl!!) }, onBack = { browserUrl = null })
                 selectedSource != null -> SourceCatalogueScreen(
                     sourceName = selectedSource!!,
                     items = catalogue.filter { it.source.equals(selectedSource, true) },
@@ -186,7 +221,7 @@ fun AbyssApp() {
                     }
                 ) { padding ->
                     when (selectedTab) {
-                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
+                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, continueItems, onContinueOpen = { entry -> browserTitle = entry.title; if (isPlayableMediaUrl(entry.url)) { playerTitle = entry.title; playerUrl = entry.url } else browserUrl = entry.url }, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
                             scope.launch {
                                 scanning = true
                                 status = "Scanning ${Uri.parse(source.url).host}…"
@@ -224,7 +259,7 @@ private fun normalizeUrl(raw: String): String {
 }
 
 @Composable
-fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, onAdd: () -> Unit, onViewSource: (SourceSite) -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
+fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, continueItems: List<ContinueItem>, onContinueOpen: (ContinueItem) -> Unit, onAdd: () -> Unit, onViewSource: (SourceSite) -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 22.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -239,6 +274,21 @@ fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, sc
                     Text("Your next\nfavourite story.", color = Color.White, fontSize = 29.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp)); Text("Add a website and scan its public catalogue.", color = Color(0xFFD0E4F2), fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp)); Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F))) { Icon(Icons.Default.Add, null); Text(" ADD WEBSITE", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+        if (continueItems.isNotEmpty()) {
+            item { SectionHeading("Continue Watching", "AUTO-SAVED") }
+            items(continueItems, key = { "continue-" + it.url }) { entry ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).background(AbyssPanel, RoundedCornerShape(12.dp)).clickable { onContinueOpen(entry) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.size(52.dp, 72.dp))
+                    else Box(Modifier.size(52.dp, 72.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Movie, null, tint = AbyssCyan) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        Text(entry.kind, color = AbyssMuted, fontSize = 10.sp)
+                    }
+                    Text("RESUME", color = AbyssCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -334,10 +384,14 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
 
 
 @Composable
-fun NativePlayerScreen(url: String, onBack: () -> Unit) {
+fun NativePlayerScreen(url: String, title: String, onWatched: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     var fullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        delay(5 * 60 * 1000L)
+        onWatched()
+    }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
@@ -386,8 +440,12 @@ fun NativePlayerScreen(url: String, onBack: () -> Unit) {
 }
 
 @Composable
-fun BrowserScreen(url: String, onBack: () -> Unit) {
+fun BrowserScreen(url: String, title: String, onWatched: () -> Unit, onBack: () -> Unit) {
     var current by remember(url) { mutableStateOf(url) }
+    LaunchedEffect(url) {
+        delay(5 * 60 * 1000L)
+        onWatched()
+    }
     var customViewActive by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? ComponentActivity
     var chromeClient by remember { mutableStateOf<WebChromeClient?>(null) }
