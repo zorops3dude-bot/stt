@@ -172,9 +172,26 @@ fun AbyssApp() {
     var sources by remember { mutableStateOf(savedSources(context)) }
     var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
     fun markContinue(title: String, url: String, positionMs: Long, durationMs: Long, server: String? = null) {
-        if (positionMs < 120_000L) return
+        val existing = continueItems.firstOrNull { it.url == url }
+        // Remove completed titles instead of leaving a 100% item in Continue Watching.
+        if (durationMs > 0L && positionMs >= durationMs - 30_000L) {
+            continueItems = continueItems.filterNot { it.url == url }
+            storeContinue(context, continueItems)
+            return
+        }
+        // Keep short previews out of the row, but save progress much earlier than before.
+        if (positionMs < 15_000L) return
         val match = catalogue.firstOrNull { it.url == url }
-        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, server?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url)
+            ?: catalogue.firstOrNull { it.title.equals(title, ignoreCase = true) }
+        val entry = ContinueItem(
+            title.ifBlank { match?.title ?: existing?.title ?: Uri.parse(url).host ?: "Untitled" },
+            url,
+            match?.image ?: existing?.image,
+            match?.kind ?: existing?.kind ?: "Movie / Series",
+            positionMs,
+            durationMs,
+            server?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
+        )
         continueItems = (listOf(entry) + continueItems.filterNot { it.url == url }).take(30)
         storeContinue(context, continueItems)
     }
@@ -412,13 +429,21 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
             val now = android.os.SystemClock.elapsedRealtime()
             if (player.isPlaying) playedMs += (now - lastTick).coerceAtLeast(0L)
             lastTick = now
-            if (playedMs >= 120_000L && player.isPlaying && now - lastSave >= 5000L) {
+            if (playedMs >= 15_000L && now - lastSave >= 10_000L) {
                 onProgress(player.currentPosition.coerceAtLeast(0L), player.duration.takeIf { it > 0L } ?: 0L)
                 lastSave = now
             }
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(player) {
+        onDispose {
+            // Capture the final position when the user leaves or the screen is disposed.
+            val finalPosition = player.currentPosition.coerceAtLeast(0L)
+            val finalDuration = player.duration.takeIf { it > 0L } ?: 0L
+            if (finalPosition >= 15_000L) onProgress(finalPosition, finalDuration)
+            player.release()
+        }
+    }
     DisposableEffect(fullscreen) {
         val window = activity?.window
         val controller = window?.let { androidx.core.view.WindowInsetsControllerCompat(it, it.decorView) }
@@ -474,8 +499,14 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
                     val playing = data.optBoolean("playing", false)
                     if (playing) playedMs += 5000L
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (playedMs >= 120_000L && playing && now - lastSave >= 5000L) {
-                        onProgress(data.optString("url", current), data.optString("title", title), data.optDouble("position", 0.0).toLong(), data.optDouble("duration", 0.0).toLong(), data.optString("server", Uri.parse(current).host.orEmpty()))
+                    if (playedMs >= 15_000L && now - lastSave >= 10_000L) {
+                        onProgress(
+                            data.optString("url", current),
+                            data.optString("title", title),
+                            data.optDouble("position", 0.0).toLong(),
+                            data.optDouble("duration", 0.0).toLong(),
+                            data.optString("server", Uri.parse(current).host.orEmpty())
+                        )
                         lastSave = now
                     }
                 } catch (_: Exception) { }
