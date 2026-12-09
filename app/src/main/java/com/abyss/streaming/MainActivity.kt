@@ -174,7 +174,7 @@ fun AbyssApp() {
     fun markContinue(title: String, url: String, positionMs: Long, durationMs: Long, server: String? = null) {
         if (positionMs < 120_000L) return
         val match = catalogue.firstOrNull { it.url == url }
-        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, server?.ifBlank { null } ?: Uri.parse(url).host ?: url)
+        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, server?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url)
         continueItems = (listOf(entry) + continueItems.filterNot { it.url == url }).take(30)
         storeContinue(context, continueItems)
     }
