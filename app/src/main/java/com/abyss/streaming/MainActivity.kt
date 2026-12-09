@@ -2,6 +2,7 @@ package com.abyss.streaming
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -25,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -267,6 +269,15 @@ fun AbyssApp() {
     }
 }
 
+private fun formatPlaybackTime(ms: Long): String {
+    val totalSeconds = ms.coerceAtLeast(0L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) java.lang.String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else java.lang.String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+}
+
 private fun isPlayableMediaUrl(raw: String): Boolean {
     val path = Uri.parse(raw).path.orEmpty().lowercase()
     return listOf(".mp4", ".m3u8", ".mpd", ".m4v", ".webm").any { path.endsWith(it) }
@@ -297,22 +308,29 @@ fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, sc
             }
         }
         if (continueItems.isNotEmpty()) {
-            item { SectionHeading("Continue Watching", "AUTO-SAVED") }
-            items(continueItems, key = { "continue-" + it.url }) { entry ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).background(AbyssPanel, RoundedCornerShape(12.dp)).clickable { onContinueOpen(entry) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.size(52.dp, 72.dp))
-                    else Box(Modifier.size(52.dp, 72.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Movie, null, tint = AbyssCyan) }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                        Text(entry.kind + " • " + entry.server, color = AbyssMuted, fontSize = 10.sp)
-                        if (entry.durationMs > 0L) {
-                            val pct = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
-                            LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), color = AbyssCyan, trackColor = Color(0xFF294357))
-                            Text((entry.positionMs / 60000L).toString() + " min / " + (entry.durationMs / 60000L) + " min", color = AbyssMuted, fontSize = 9.sp)
+            item { SectionHeading("Continue Watching", "PICK UP WHERE YOU LEFT OFF") }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(continueItems, key = { "continue-" + it.url }) { entry ->
+                        Column(Modifier.width(190.dp).background(AbyssPanel, RoundedCornerShape(14.dp)).clickable { onContinueOpen(entry) }.padding(10.dp)) {
+                            Box(Modifier.fillMaxWidth().height(112.dp).background(Color(0xFF16344A), RoundedCornerShape(9.dp))) {
+                                if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.fillMaxSize())
+                                else Icon(Icons.Default.Movie, null, tint = AbyssCyan, modifier = Modifier.align(Alignment.Center).size(34.dp))
+                                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC06111F), RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
+                                    Text("▶ RESUME", color = AbyssCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Spacer(Modifier.height(9.dp))
+                            Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2)
+                            Text(entry.kind, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
+                            if (entry.durationMs > 0L) {
+                                val pct = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().padding(top = 7.dp), color = AbyssCyan, trackColor = Color(0xFF294357))
+                                Text(formatPlaybackTime(entry.positionMs) + " / " + formatPlaybackTime(entry.durationMs), color = AbyssMuted, fontSize = 9.sp)
+                            }
+                            Text("SOURCE · " + entry.server, color = AbyssCyan, fontSize = 9.sp, maxLines = 1)
                         }
                     }
-                    Text("RESUME", color = AbyssCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -412,6 +430,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     var fullscreen by remember { mutableStateOf(false) }
+    var landscape by remember { mutableStateOf(false) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
@@ -464,6 +483,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
                 TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
                 Text("ABYSS PLAYER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }) { Text("↻ ROTATE", color = AbyssCyan) }
                 TextButton(onClick = { fullscreen = true }) { Text("⛶ FULLSCREEN", color = AbyssCyan) }
             }
         }
@@ -515,6 +535,7 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
         }
     }
     var customViewActive by remember { mutableStateOf(false) }
+    var landscape by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? ComponentActivity
     var chromeClient by remember { mutableStateOf<WebChromeClient?>(null) }
     androidx.activity.compose.BackHandler(enabled = customViewActive) {
@@ -524,6 +545,7 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
             Text(current, Modifier.weight(1f), color = AbyssMuted, maxLines = 1, fontSize = 10.sp)
+            TextButton(onClick = { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }) { Text("↻ ROTATE", color = AbyssCyan, fontSize = 10.sp) }
         }
         AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx: Context ->
             WebView(ctx).apply {
