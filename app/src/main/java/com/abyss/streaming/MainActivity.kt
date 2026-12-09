@@ -486,6 +486,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
 @Composable
 fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress: (String, String, Long, Long, String) -> Unit, onBack: () -> Unit) {
     var current by remember(url) { mutableStateOf(url) }
+    var resumeApplied by remember(url) { mutableStateOf(resumePositionMs <= 0L) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     LaunchedEffect(url, resumePositionMs) {
         var playedMs = 0L
@@ -539,9 +540,15 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                         if (!pageUrl.isNullOrBlank()) {
                             current = pageUrl
-                            if (resumePositionMs > 0L) {
+                            if (!resumeApplied && resumePositionMs > 0L) {
                                 val seconds = resumePositionMs / 1000.0
-                                view?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){var seek=function(){v.currentTime=" + seconds + ";};v.addEventListener('loadedmetadata',seek,{once:true});if(v.readyState>0)seek();}})()", null)
+                                // Some sites create their video element after the document load event.
+                                // Poll briefly, then seek once metadata is available.
+                                view?.evaluateJavascript(
+                                    "(function(){var tries=0;var timer=setInterval(function(){var v=document.querySelector('video');tries++;if(v){clearInterval(timer);var seek=function(){try{v.currentTime=$seconds;}catch(e){}};if(v.readyState>0)seek();else v.addEventListener('loadedmetadata',seek,{once:true});}else if(tries>=20){clearInterval(timer);}},500);})()",
+                                    null
+                                )
+                                resumeApplied = true
                             }
                         }
                     }
