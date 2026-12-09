@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
 
 data class SourceSite(val url: String)
 data class CatalogueItem(val title: String, val url: String, val image: String?, val kind: String, val source: String)
-data class ContinueItem(val title: String, val url: String, val image: String?, val kind: String)
+data class ContinueItem(val title: String, val url: String, val image: String?, val kind: String, val positionMs: Long = 0L, val durationMs: Long = 0L, val server: String = Uri.parse(url).host.orEmpty())
 
 private fun savedSources(context: Context): List<SourceSite> =
     context.getSharedPreferences("abyss", Context.MODE_PRIVATE)
@@ -105,7 +105,7 @@ private fun savedContinue(context: Context): List<ContinueItem> {
         val array = JSONArray(raw)
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
-            ContinueItem(o.optString("title", "Untitled"), o.optString("url"), o.optString("image").takeIf { it.isNotBlank() }, o.optString("kind", "Movie / Series"))
+            ContinueItem(o.optString("title", "Untitled"), o.optString("url"), o.optString("image").takeIf { it.isNotBlank() }, o.optString("kind", "Movie / Series"), o.optLong("positionMs", 0L), o.optLong("durationMs", 0L), o.optString("server", Uri.parse(o.optString("url")).host.orEmpty()))
         }
     } catch (_: Exception) { emptyList() }
 }
@@ -113,7 +113,7 @@ private fun savedContinue(context: Context): List<ContinueItem> {
 private fun storeContinue(context: Context, items: List<ContinueItem>) {
     val array = JSONArray()
     items.forEach { item ->
-        array.put(JSONObject().put("title", item.title).put("url", item.url).put("image", item.image ?: "").put("kind", item.kind))
+        array.put(JSONObject().put("title", item.title).put("url", item.url).put("image", item.image ?: "").put("kind", item.kind).put("positionMs", item.positionMs).put("durationMs", item.durationMs).put("server", item.server))
     }
     context.getSharedPreferences("abyss", Context.MODE_PRIVATE).edit().putString("continue_watching", array.toString()).apply()
 }
@@ -166,13 +166,15 @@ fun AbyssApp() {
     var selectedSource by remember { mutableStateOf<String?>(null) }
     var playerUrl by remember { mutableStateOf<String?>(null) }
     var playerTitle by remember { mutableStateOf("") }
+    var resumePositionMs by remember { mutableLongStateOf(0L) }
     var browserTitle by remember { mutableStateOf("") }
     var continueItems by remember { mutableStateOf(savedContinue(context)) }
     var sources by remember { mutableStateOf(savedSources(context)) }
     var catalogue by remember { mutableStateOf(savedCatalogue(context)) }
-    fun markContinue(title: String, url: String) {
+    fun markContinue(title: String, url: String, positionMs: Long, durationMs: Long) {
+        if (positionMs < 120_000L) return
         val match = catalogue.firstOrNull { it.url == url }
-        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series")
+        val entry = ContinueItem(title.ifBlank { match?.title ?: Uri.parse(url).host ?: "Untitled" }, url, match?.image, match?.kind ?: "Movie / Series", positionMs, durationMs, Uri.parse(url).host ?: url)
         continueItems = (listOf(entry) + continueItems.filterNot { it.url == url }).take(30)
         storeContinue(context, continueItems)
     }
@@ -191,8 +193,8 @@ fun AbyssApp() {
     MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
             when {
-                playerUrl != null -> NativePlayerScreen(playerUrl!!, playerTitle, onWatched = { markContinue(playerTitle, playerUrl!!) }, onBack = { playerUrl = null })
-                browserUrl != null -> BrowserScreen(browserUrl!!, browserTitle, onWatched = { markContinue(browserTitle, browserUrl!!) }, onBack = { browserUrl = null })
+                playerUrl != null -> NativePlayerScreen(playerUrl!!, playerTitle, resumePositionMs, onProgress = { position, duration -> markContinue(playerTitle, playerUrl!!, position, duration) }, onBack = { playerUrl = null; resumePositionMs = 0L })
+                browserUrl != null -> BrowserScreen(browserUrl!!, browserTitle, resumePositionMs, onProgress = { page, position, duration -> markContinue(browserTitle, page, position, duration) }, onBack = { browserUrl = null; resumePositionMs = 0L })
                 selectedSource != null -> SourceCatalogueScreen(
                     sourceName = selectedSource!!,
                     items = catalogue.filter { it.source.equals(selectedSource, true) },
@@ -221,7 +223,7 @@ fun AbyssApp() {
                     }
                 ) { padding ->
                     when (selectedTab) {
-                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, continueItems, onContinueOpen = { entry -> browserTitle = entry.title; if (isPlayableMediaUrl(entry.url)) { playerTitle = entry.title; playerUrl = entry.url } else browserUrl = entry.url }, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
+                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, continueItems, onContinueOpen = { entry -> resumePositionMs = entry.positionMs; browserTitle = entry.title; if (isPlayableMediaUrl(entry.url)) { playerTitle = entry.title; playerUrl = entry.url } else browserUrl = entry.url }, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
                             scope.launch {
                                 scanning = true
                                 status = "Scanning ${Uri.parse(source.url).host}…"
