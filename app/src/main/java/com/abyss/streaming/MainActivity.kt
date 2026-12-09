@@ -288,7 +288,12 @@ fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, sc
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                        Text(entry.kind, color = AbyssMuted, fontSize = 10.sp)
+                        Text(entry.kind + " • " + entry.server, color = AbyssMuted, fontSize = 10.sp)
+                        if (entry.durationMs > 0L) {
+                            val pct = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+                            LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().padding(top = 5.dp), color = AbyssCyan, trackColor = Color(0xFF294357))
+                            Text((entry.positionMs / 60000L).toString() + " min / " + (entry.durationMs / 60000L) + " min", color = AbyssMuted, fontSize = 9.sp)
+                        }
                     }
                     Text("RESUME", color = AbyssCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
