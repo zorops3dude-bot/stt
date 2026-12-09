@@ -429,6 +429,10 @@ fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, o
 fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onProgress: (Long, Long) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
+    DisposableEffect(activity) {
+        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onDispose { activity?.requestedOrientation = previousOrientation }
+    }
     var fullscreen by remember { mutableStateOf(false) }
     var landscape by remember { mutableStateOf(false) }
     val player = remember(url) {
@@ -537,6 +541,10 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
     var customViewActive by remember { mutableStateOf(false) }
     var landscape by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? ComponentActivity
+    DisposableEffect(activity) {
+        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onDispose { activity?.requestedOrientation = previousOrientation }
+    }
     var chromeClient by remember { mutableStateOf<WebChromeClient?>(null) }
     androidx.activity.compose.BackHandler(enabled = customViewActive) {
         chromeClient?.onHideCustomView()
