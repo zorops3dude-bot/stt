@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import org.json.JSONObject
@@ -385,6 +388,12 @@ fun NativePlayerScreen(url: String, onBack: () -> Unit) {
 @Composable
 fun BrowserScreen(url: String, onBack: () -> Unit) {
     var current by remember(url) { mutableStateOf(url) }
+    var customViewActive by remember { mutableStateOf(false) }
+    val activity = LocalContext.current as? ComponentActivity
+    var chromeClient by remember { mutableStateOf<WebChromeClient?>(null) }
+    androidx.activity.compose.BackHandler(enabled = customViewActive) {
+        chromeClient?.onHideCustomView()
+    }
     Column(Modifier.fillMaxSize().background(AbyssBg)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
@@ -404,7 +413,47 @@ fun BrowserScreen(url: String, onBack: () -> Unit) {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
                     override fun onPageFinished(view: WebView?, pageUrl: String?) { if (!pageUrl.isNullOrBlank()) current = pageUrl }
                 }
-                webChromeClient = WebChromeClient()
+                webChromeClient = object : WebChromeClient() {
+                    private var fullscreenView: View? = null
+                    private var fullscreenCallback: CustomViewCallback? = null
+
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        if (view == null || activity == null) {
+                            callback?.onCustomViewHidden()
+                            return
+                        }
+                        if (fullscreenView != null) {
+                            onHideCustomView()
+                            return
+                        }
+                        fullscreenView = view
+                        fullscreenCallback = callback
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        val decor = activity.window.decorView as ViewGroup
+                        decor.addView(view, FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        ))
+                        customViewActive = true
+                        androidx.core.view.WindowInsetsControllerCompat(activity.window, decor).apply {
+                            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        }
+                    }
+
+                    override fun onHideCustomView() {
+                        val view = fullscreenView ?: return
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        fullscreenView = null
+                        fullscreenCallback?.onCustomViewHidden()
+                        fullscreenCallback = null
+                        customViewActive = false
+                        activity?.let {
+                            androidx.core.view.WindowInsetsControllerCompat(it.window, it.window.decorView)
+                                .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                        }
+                    }
+                }.also { chromeClient = it }
                 loadUrl(url)
             }
         }, update = { webView: WebView -> })
