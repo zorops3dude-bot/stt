@@ -3,6 +3,8 @@
     <application
         android:allowBackup="true"
         android:label="Abyss"
+        android:icon="@drawable/ic_abyss_launcher"
+        android:roundIcon="@drawable/ic_abyss_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">
         <activity
