@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -61,6 +63,37 @@ private val AbyssBg = Color(0xFF06111F)
 private val AbyssPanel = Color(0xFF0D2033)
 private val AbyssCyan = Color(0xFF42D9F5)
 private val AbyssMuted = Color(0xFF8EA8BC)
+
+private object AbyssAdFilter {
+    // Third-party advertising and pop-under networks. Kept deliberately narrow
+    // so ordinary video/CDN hosts are not blocked.
+    private val blockedDomains = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "adform.net",
+        "exoclick.com",
+        "popads.net",
+        "popcash.net",
+        " propellerads.com".trim(),
+        "trafficjunky.net",
+        " richpush.co".trim(),
+        "onclicka.com",
+        "adsterra.com",
+        " Monetag.com".trim().lowercase()
+    )
+
+    fun shouldBlock(host: String?): Boolean {
+        val normalized = host?.lowercase()?.trimEnd('.') ?: return false
+        return blockedDomains.any { normalized == it || normalized.endsWith(".$it") }
+    }
+
+    fun emptyResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -566,6 +599,15 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
                 settings.setSupportMultipleWindows(false)
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        // Never block the page itself; filter known third-party ad hosts.
+                        if (request?.isForMainFrame == true) return null
+                        return if (AbyssAdFilter.shouldBlock(request?.url?.host)) {
+                            AbyssAdFilter.emptyResponse()
+                        } else null
+                    }
+
                     override fun onPageFinished(view: WebView?, pageUrl: String?) {
                         if (!pageUrl.isNullOrBlank()) {
                             current = pageUrl
