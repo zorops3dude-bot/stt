@@ -181,8 +181,7 @@ fun AbyssApp() {
             storeContinue(context, continueItems)
             return
         }
-        // Keep short previews out of the row, but save progress much earlier than before.
-        if (positionMs < 15_000L) return
+        // Keep a detected video in the row from the start, even before it has 15 seconds of progress.
         val match = catalogue.firstOrNull { it.url == url }
             ?: catalogue.firstOrNull { it.title.equals(title, ignoreCase = true) }
         val entry = ContinueItem(
@@ -452,7 +451,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
             val now = android.os.SystemClock.elapsedRealtime()
             if (player.isPlaying) playedMs += (now - lastTick).coerceAtLeast(0L)
             lastTick = now
-            if (playedMs >= 15_000L && now - lastSave >= 10_000L) {
+            if (playedMs >= 1_000L && now - lastSave >= 5_000L) {
                 onProgress(player.currentPosition.coerceAtLeast(0L), player.duration.takeIf { it > 0L } ?: 0L)
                 lastSave = now
             }
@@ -463,7 +462,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
             // Capture the final position when the user leaves or the screen is disposed.
             val finalPosition = player.currentPosition.coerceAtLeast(0L)
             val finalDuration = player.duration.takeIf { it > 0L } ?: 0L
-            if (finalPosition >= 15_000L) onProgress(finalPosition, finalDuration)
+            if (finalPosition > 0L || finalDuration > 0L) onProgress(finalPosition, finalDuration)
             player.release()
         }
     }
@@ -518,13 +517,13 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
         while (true) {
             delay(5000L)
             val web = webViewRef ?: continue
-            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v)return null;return {playing:!v.paused&&!v.ended,position:v.currentTime*1000,duration:isFinite(v.duration)?v.duration*1000:0,url:location.href,title:document.title,server:location.host};})()") { result ->
+            web.evaluateJavascript("(function(){var v=document.querySelector('video');if(!v){for(var i=0;i<document.querySelectorAll('iframe').length;i++){try{v=document.querySelectorAll('iframe')[i].contentDocument?.querySelector('video');if(v)break;}catch(e){}}}if(!v)return null;return {hasVideo:true,playing:!v.paused&&!v.ended,position:v.currentTime*1000,duration:isFinite(v.duration)?v.duration*1000:0,url:location.href,title:document.title,server:location.host};})()") { result ->
                 try {
                     val data = org.json.JSONObject(result)
                     val playing = data.optBoolean("playing", false)
                     if (playing) playedMs += 5000L
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (playedMs >= 15_000L && now - lastSave >= 10_000L) {
+                    if (data.optBoolean("hasVideo", false) && now - lastSave >= 5_000L) {
                         onProgress(
                             data.optString("url", current),
                             data.optString("title", title),
