@@ -5,7 +5,7 @@
         android:label="Abyss"
         android:icon="@drawable/ic_abyss_launcher"
         android:roundIcon="@drawable/ic_abyss_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.Abyss"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

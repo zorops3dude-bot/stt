@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Abyss" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/abyss_startup_background</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
