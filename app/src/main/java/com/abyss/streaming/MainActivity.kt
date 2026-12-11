@@ -461,39 +461,37 @@ fun SourceCatalogueScreen(
 
 @Composable
 fun CatalogueScreen(title: String, items: List<CatalogueItem>, search: String, onSearch: (String) -> Unit, favourites: Set<String>, onFavourite: (String) -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Text("A B Y S S", Modifier.padding(top = 22.dp), color = AbyssCyan, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-        Text(title, Modifier.padding(top = 18.dp, bottom = 12.dp), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Search titles…") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
-        Spacer(Modifier.height(12.dp))
-        val filtered = items.filter { it.title.contains(search, true) }
-        if (filtered.isEmpty()) Text("No titles found yet. Add a website and tap SCAN on Home.", color = AbyssMuted, fontSize = 12.sp)
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.url }) { item ->
-                Row(Modifier.fillMaxWidth().background(AbyssPanel, RoundedCornerShape(13.dp)).clickable { onOpen(item.url) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!item.image.isNullOrBlank()) {
-                        AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.size(width = 66.dp, height = 92.dp))
-                        Spacer(Modifier.width(12.dp))
-                    } else {
-                        Box(Modifier.size(width = 66.dp, height = 92.dp).background(Color(0xFF16344A), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Movie, null, tint = AbyssCyan, modifier = Modifier.size(28.dp))
+    val filtered = items.filter { it.title.contains(search, true) }
+    Column(modifier.fillMaxSize().background(AbyssBg).padding(horizontal = 14.dp)) {
+        Text("ABYSS", Modifier.padding(top = 18.dp), color = Color(0xFFB84BFF), fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+        Text(title, Modifier.padding(top = 10.dp, bottom = 12.dp), color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Search movies and series…") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color(0xFFB84BFF), unfocusedBorderColor = Color(0xFF344255), focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+        Spacer(Modifier.height(14.dp))
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Text("No titles found yet. Add a website and scan it from Home.", Modifier.padding(top = 24.dp), color = AbyssMuted, fontSize = 12.sp) }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(filtered.chunked(3)) { rowItems ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowItems.forEach { item ->
+                            Column(Modifier.weight(1f).clickable { onOpen(item.url) }) {
+                                Box(Modifier.fillMaxWidth().height(158.dp).background(Color(0xFF17263A), RoundedCornerShape(5.dp))) {
+                                    if (!item.image.isNullOrBlank()) AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF263A58), Color(0xFF101827)))), contentAlignment = Alignment.Center) { Icon(Icons.Default.Movie, null, tint = Color(0xFFB84BFF), modifier = Modifier.size(30.dp)) }
+                                    IconButton(onClick = { onFavourite(item.url) }, modifier = Modifier.align(Alignment.TopEnd).size(34.dp).background(Color(0xAA000000), RoundedCornerShape(bottomStart = 7.dp))) { Text(if (item.url in favourites) "♥" else "＋", color = Color.White, fontSize = 17.sp) }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(item.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2)
+                                Text(item.kind, color = AbyssMuted, fontSize = 9.sp, maxLines = 1)
+                            }
                         }
-                        Spacer(Modifier.width(12.dp))
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                        Spacer(Modifier.height(5.dp))
-                        Text(item.kind, color = AbyssCyan, fontSize = 10.sp)
-                        Text(item.source, color = AbyssMuted, fontSize = 9.sp, maxLines = 1)
-                    }
-                    TextButton(onClick = { onFavourite(item.url) }) { Text(if (item.url in favourites) "SAVED" else "SAVE", color = AbyssCyan, fontSize = 10.sp) }
-                    TextButton(onClick = { onOpen(item.url) }) { Text("WATCH", color = AbyssCyan, fontWeight = FontWeight.Bold, fontSize = 10.sp) }
                 }
             }
         }
     }
 }
-
 
 @Composable
 fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onProgress: (Long, Long) -> Unit, onBack: () -> Unit) {
