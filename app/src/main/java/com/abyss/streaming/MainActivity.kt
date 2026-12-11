@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -274,7 +275,7 @@ fun AbyssApp() {
                     }
                 ) { padding ->
                     when (selectedTab) {
-                        "Home" -> HomeScreen(Modifier.padding(padding), sources, status, scanning, continueItems, onContinueOpen = { entry -> resumePositionMs = entry.positionMs; browserTitle = entry.title; if (isPlayableMediaUrl(entry.url)) { playerTitle = entry.title; playerUrl = entry.url } else browserUrl = entry.url }, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
+                        "Home" -> HomeScreen(Modifier.padding(padding), sources, catalogue, status, scanning, continueItems, onContinueOpen = { entry -> resumePositionMs = entry.positionMs; browserTitle = entry.title; if (isPlayableMediaUrl(entry.url)) { playerTitle = entry.title; playerUrl = entry.url } else browserUrl = entry.url }, onAdd = { showAdd = true }, onViewSource = { source -> selectedSource = Uri.parse(source.url).host ?: source.url }, onScan = { source ->
                             scope.launch {
                                 scanning = true
                                 status = "Scanning ${Uri.parse(source.url).host}…"
@@ -321,66 +322,103 @@ private fun normalizeUrl(raw: String): String {
 }
 
 @Composable
-fun HomeScreen(modifier: Modifier, sources: List<SourceSite>, status: String, scanning: Boolean, continueItems: List<ContinueItem>, onContinueOpen: (ContinueItem) -> Unit, onAdd: () -> Unit, onViewSource: (SourceSite) -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 22.dp)) {
+fun HomeScreen(
+    modifier: Modifier, sources: List<SourceSite>, catalogue: List<CatalogueItem>, status: String, scanning: Boolean,
+    continueItems: List<ContinueItem>, onContinueOpen: (ContinueItem) -> Unit, onAdd: () -> Unit,
+    onViewSource: (SourceSite) -> Unit, onScan: (SourceSite) -> Unit, onOpen: (String) -> Unit, onRemove: (SourceSite) -> Unit
+) {
+    val featured = catalogue.firstOrNull()
+    val movies = catalogue.filter { it.kind != "Series" }
+    val series = catalogue.filter { it.kind == "Series" }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column { Text("A B Y S S", color = AbyssCyan, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp); Text("YOUR DEEP-DIVE CINEMA", color = AbyssMuted, fontSize = 9.sp, letterSpacing = 2.sp) }
-                IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Add website", tint = AbyssCyan) }
+            Row(Modifier.fillMaxWidth().background(AbyssBg).padding(start = 20.dp, end = 12.dp, top = 15.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("ABYSS", color = Color(0xFFB84BFF), fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Add source", tint = Color.White) }
             }
         }
         item {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(218.dp).background(Brush.linearGradient(listOf(Color(0xFF0C4965), Color(0xFF102B4B), Color(0xFF111B31))), RoundedCornerShape(25.dp)).padding(20.dp)) {
-                Column(Modifier.align(Alignment.BottomStart)) {
-                    Text("DISCOVER THE UNKNOWN", color = AbyssCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text("Your next\nfavourite story.", color = Color.White, fontSize = 29.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp)); Text("Add a website and scan its public catalogue.", color = Color(0xFFD0E4F2), fontSize = 12.sp)
-                    Spacer(Modifier.height(12.dp)); Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = AbyssCyan, contentColor = Color(0xFF03121F))) { Icon(Icons.Default.Add, null); Text(" ADD WEBSITE", fontWeight = FontWeight.Bold) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(390.dp).background(Color(0xFF10182C), RoundedCornerShape(12.dp))) {
+                if (featured?.image != null) AsyncImage(model = featured.image, contentDescription = featured.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF26305C), Color(0xFF10182C), Color(0xFF06111F)))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x22000000), Color(0xF506111F)))))
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(20.dp)) {
+                    Text("A B Y S S  ORIGINALS", color = Color(0xFF48DDF5), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Text(featured?.title ?: "Your next favourite story", color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+                    Spacer(Modifier.height(7.dp))
+                    Text(featured?.kind ?: "Movies • Series • Anime", color = Color(0xFFE2E2E2), fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { featured?.let { onOpen(it.url) } ?: onAdd() }, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black), shape = RoundedCornerShape(6.dp)) { Text("▶  Play", fontWeight = FontWeight.Bold) }
+                        OutlinedButton(onClick = onAdd, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB9C5D2)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White), shape = RoundedCornerShape(6.dp)) { Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Add source") }
+                    }
                 }
             }
         }
         if (continueItems.isNotEmpty()) {
-            item { SectionHeading("Continue Watching", "PICK UP WHERE YOU LEFT OFF") }
+            item { NetflixSectionTitle("Continue Watching") }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(continueItems, key = { "continue-" + it.url }) { entry ->
-                        Column(Modifier.width(190.dp).background(AbyssPanel, RoundedCornerShape(14.dp)).clickable { onContinueOpen(entry) }.padding(10.dp)) {
-                            Box(Modifier.fillMaxWidth().height(112.dp).background(Color(0xFF16344A), RoundedCornerShape(9.dp))) {
-                                if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.fillMaxSize())
+                        Column(Modifier.width(178.dp).clickable { onContinueOpen(entry) }) {
+                            Box(Modifier.fillMaxWidth().height(102.dp).background(AbyssPanel, RoundedCornerShape(5.dp))) {
+                                if (!entry.image.isNullOrBlank()) AsyncImage(model = entry.image, contentDescription = entry.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else Icon(Icons.Default.Movie, null, tint = AbyssCyan, modifier = Modifier.align(Alignment.Center).size(34.dp))
-                                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC06111F), RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
-                                    Text("▶ RESUME", color = AbyssCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Box(Modifier.align(Alignment.Center).size(38.dp).background(Color(0xAA000000), RoundedCornerShape(50)), contentAlignment = Alignment.Center) { Text("▶", color = Color.White, fontSize = 17.sp) }
+                                if (entry.durationMs > 0L) { val pct = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f); LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).height(3.dp), color = Color(0xFFE50914), trackColor = Color(0xFF555555)) }
                             }
-                            Spacer(Modifier.height(9.dp))
-                            Text(entry.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2)
-                            Text(entry.kind, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
-                            if (entry.durationMs > 0L) {
-                                val pct = (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
-                                LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().padding(top = 7.dp), color = AbyssCyan, trackColor = Color(0xFF294357))
-                                Text(formatPlaybackTime(entry.positionMs) + " / " + formatPlaybackTime(entry.durationMs), color = AbyssMuted, fontSize = 9.sp)
-                            }
-                            Text("SOURCE · " + entry.server, color = AbyssCyan, fontSize = 9.sp, maxLines = 1)
+                            Spacer(Modifier.height(7.dp))
+                            Text(entry.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Continue watching", color = AbyssMuted, fontSize = 10.sp)
                         }
                     }
                 }
             }
         }
-        item { SectionHeading("Your sources", "${sources.size} ADDED") }
-        if (sources.isEmpty()) item { Text("No websites yet. Add an anime, movie or series website.", Modifier.padding(horizontal = 20.dp), color = AbyssMuted, fontSize = 12.sp) }
+        if (catalogue.isNotEmpty()) { item { NetflixSectionTitle("Trending on Abyss") }; item { NetflixPosterRail(catalogue.take(16), onOpen) } }
+        if (movies.isNotEmpty()) { item { NetflixSectionTitle("Movies & Anime") }; item { NetflixPosterRail(movies.take(16), onOpen) } }
+        if (series.isNotEmpty()) { item { NetflixSectionTitle("Binge-worthy series") }; item { NetflixPosterRail(series.take(16), onOpen) } }
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Your sources", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold); Text("${sources.size} connected websites", color = AbyssMuted, fontSize = 11.sp) }
+                TextButton(onClick = onAdd) { Text("＋ ADD", color = Color(0xFFB84BFF), fontWeight = FontWeight.Bold) }
+            }
+        }
+        if (sources.isEmpty()) { item { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(AbyssPanel, RoundedCornerShape(8.dp)).padding(16.dp)) { Text("Start your library", color = Color.White, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); Text("Add a movie or series website to bring its titles into Abyss.", color = AbyssMuted, fontSize = 12.sp); Spacer(Modifier.height(10.dp)); Button(onClick = onAdd, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB84BFF), contentColor = Color.White)) { Text("Add a website") } } } }
         items(sources, key = { it.url }) { source ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).background(AbyssPanel, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(Uri.parse(source.url).host ?: source.url, color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text(source.url, color = AbyssMuted, fontSize = 10.sp, maxLines = 1)
-                }
-                TextButton(onClick = { onViewSource(source) }) { Text("VIEW LIST", color = AbyssCyan) }
-                TextButton(onClick = { onOpen(source.url) }) { Text("OPEN", color = AbyssMuted) }
-                TextButton(enabled = !scanning, onClick = { onScan(source) }) { Text(if (scanning) "…" else "SCAN", color = AbyssCyan) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).background(AbyssPanel, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(Uri.parse(source.url).host ?: source.url, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp); Text(source.url, color = AbyssMuted, fontSize = 9.sp, maxLines = 1) }
+                TextButton(onClick = { onViewSource(source) }) { Text("OPEN", color = AbyssCyan, fontSize = 10.sp) }
+                TextButton(enabled = !scanning, onClick = { onScan(source) }) { Text(if (scanning) "…" else "SCAN", color = Color(0xFFB84BFF), fontSize = 10.sp) }
                 TextButton(onClick = { onRemove(source) }) { Text("×", color = Color(0xFFFF8A80)) }
             }
         }
-        item { Text(status, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = AbyssMuted, fontSize = 11.sp) }
+        item { Text(status, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = AbyssMuted, fontSize = 10.sp) }
+    }
+}
+
+@Composable
+private fun NetflixSectionTitle(title: String) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(6.dp)); Text("›", color = Color(0xFFB84BFF), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun NetflixPosterRail(items: List<CatalogueItem>, onOpen: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        items(items, key = { it.url }) { item ->
+            Column(Modifier.width(112.dp).clickable { onOpen(item.url) }) {
+                Box(Modifier.fillMaxWidth().height(158.dp).background(Color(0xFF17263A), RoundedCornerShape(5.dp))) {
+                    if (!item.image.isNullOrBlank()) AsyncImage(model = item.image, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF263A58), Color(0xFF101827)))), contentAlignment = Alignment.Center) { Icon(Icons.Default.Movie, null, tint = Color(0xFFB84BFF), modifier = Modifier.size(32.dp)) }
+                    Box(Modifier.align(Alignment.TopStart).padding(5.dp).background(Color(0xCC090B13), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 3.dp)) { Text("ABYSS", color = Color(0xFF5CE4F6), fontSize = 7.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp) }
+                }
+                Spacer(Modifier.height(6.dp)); Text(item.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 2, minLines = 2)
+            }
+        }
     }
 }
 
