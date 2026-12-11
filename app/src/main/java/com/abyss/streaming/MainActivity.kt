@@ -197,6 +197,7 @@ private suspend fun scanWebsite(url: String): List<CatalogueItem> = withContext(
 fun AbyssApp() {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf("Home") }
+    val tabHistory = remember { mutableStateListOf<String>() }
     var showAdd by remember { mutableStateOf(false) }
     var browserUrl by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf<String?>(null) }
@@ -242,6 +243,19 @@ fun AbyssApp() {
     var favourites by remember { mutableStateOf(savedFavourites(context)) }
     val scope = rememberCoroutineScope()
 
+    // Handle app-level navigation only when a player or browser is not on top.
+    androidx.activity.compose.BackHandler(
+        enabled = playerUrl == null && browserUrl == null &&
+            (showAdd || selectedSource != null || tabHistory.isNotEmpty() || selectedTab != "Home")
+    ) {
+        when {
+            showAdd -> showAdd = false
+            selectedSource != null -> selectedSource = null
+            tabHistory.isNotEmpty() -> selectedTab = tabHistory.removeAt(tabHistory.lastIndex)
+            selectedTab != "Home" -> selectedTab = "Home"
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(background = AbyssBg, surface = AbyssPanel, primary = AbyssCyan, onBackground = Color.White, onSurface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = AbyssBg) {
             when {
@@ -269,7 +283,7 @@ fun AbyssApp() {
                     bottomBar = {
                         NavigationBar(containerColor = Color(0xFF081827)) {
                             listOf(Triple("Home", Icons.Default.Home, "Home"), Triple("Movies", Icons.Default.Movie, "Movies"), Triple("Series", Icons.Default.Tv, "Series"), Triple("My List", Icons.Default.BookmarkBorder, "My List")).forEach { (label, icon, route) ->
-                                NavigationBarItem(selected = selectedTab == route, onClick = { selectedTab = route }, icon = { Icon(icon, null) }, label = { Text(label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = AbyssCyan, selectedTextColor = AbyssCyan, indicatorColor = Color(0xFF12364B), unselectedIconColor = AbyssMuted, unselectedTextColor = AbyssMuted))
+                                NavigationBarItem(selected = selectedTab == route, onClick = { if (selectedTab != route) { tabHistory.add(selectedTab); selectedTab = route } }, icon = { Icon(icon, null) }, label = { Text(label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = AbyssCyan, selectedTextColor = AbyssCyan, indicatorColor = Color(0xFF12364B), unselectedIconColor = AbyssMuted, unselectedTextColor = AbyssMuted))
                             }
                         }
                     }
@@ -548,7 +562,7 @@ fun NativePlayerScreen(url: String, title: String, resumePositionMs: Long, onPro
             if (fullscreen) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         }
     }
-    androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
+    androidx.activity.compose.BackHandler(enabled = true) { if (fullscreen) fullscreen = false else onBack() }
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         if (!fullscreen) {
             Row(Modifier.fillMaxWidth().background(AbyssBg).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -614,12 +628,17 @@ fun BrowserScreen(url: String, title: String, resumePositionMs: Long, onProgress
         onDispose { activity?.requestedOrientation = previousOrientation }
     }
     var chromeClient by remember { mutableStateOf<WebChromeClient?>(null) }
-    androidx.activity.compose.BackHandler(enabled = customViewActive) {
-        chromeClient?.onHideCustomView()
+    fun handleBrowserBack() {
+        when {
+            customViewActive -> chromeClient?.onHideCustomView()
+            webViewRef?.canGoBack() == true -> webViewRef?.goBack()
+            else -> onBack()
+        }
     }
+    androidx.activity.compose.BackHandler(enabled = true) { handleBrowserBack() }
     Column(Modifier.fillMaxSize().background(AbyssBg)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ BACK", color = AbyssCyan) }
+            TextButton(onClick = { handleBrowserBack() }) { Text("‹ BACK", color = AbyssCyan) }
             Text(current, Modifier.weight(1f), color = AbyssMuted, maxLines = 1, fontSize = 10.sp)
             TextButton(onClick = { landscape = !landscape; activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }) { Text("↻ ROTATE", color = AbyssCyan, fontSize = 10.sp) }
         }
